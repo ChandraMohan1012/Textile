@@ -2,6 +2,8 @@
 
 [Module plan](Plan.md) · [Backend design](Backend.md) · [Database dictionary](docs/Dictionary.md)
 
+Hosted Textile uses migration `20261224053949` and the `trade` function. Do not replay the initial migration. Use a new migration for changes.
+
 ## Local development build
 
 The migration, Supabase Edge Function and transactional tests are in this package. No linked project or credentials are included. Use a fresh disposable Supabase staging project for hosted validation. The migration assumes postgres owns the initial schema and can create a non-login role. It creates textile, textile_api and public.textile_changes. Inspect conflicts and backups before applying. Do not run on an unrelated project.

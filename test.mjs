@@ -5,7 +5,7 @@ await db.exec(
   "create role anon;create role authenticated;create schema auth;create table auth.users(id uuid primary key); create function auth.uid() returns uuid language sql as $$select null::uuid$$;",
 );
 await db.exec(
-  readFileSync("supabase/migrations/20261201000000_textile.sql", "utf8"),
+  readFileSync("supabase/migrations/20261224053949_textile.sql", "utf8"),
 );
 console.log("migration OK");
 import { trade } from "./supabase/functions/trade/core.mjs";

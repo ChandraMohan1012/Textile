@@ -62,5 +62,5 @@ do $$ begin if exists(select from pg_publication where pubname='supabase_realtim
  alter publication supabase_realtime add table public.textile_changes;
 end if; end $$;
 reset search_path;""")
-Path('supabase/migrations/20261201000000_textile.sql').write_text('\n'.join(sql))
-with Path('supabase/migrations/20261201000000_textile.sql').open('a') as file: file.write(open('market.sql').read())
+Path('supabase/migrations/20261224053949_textile.sql').write_text('\n'.join(sql))
+with Path('supabase/migrations/20261224053949_textile.sql').open('a') as file: file.write(open('market.sql').read())
