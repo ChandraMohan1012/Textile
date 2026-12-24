@@ -39,3 +39,17 @@ Migration 20261224062451 and deployed trade v6. The test suite exercised all 94 
 Repeated hosted authentication, concurrent stock sale, retry, role separation, payment reversal, sale reversal and Realtime event checks. Verified advance allocation, dependent purchase cancellation denial, subsequent allowed cancellation, billing search, inventory and analytics. Verified RLS and denied direct client table grants on 36 tables.
 
 scripts/restore-drill.sql ran on hosted PostgreSQL using a synthetic business. 81 rows across 14 populated tables round-tripped in 32 temporary tables. Excluded device credentials, invitations, command responses and privileged moderators. This is not a managed snapshot restore. Removed QA fixtures and verified zero matching identities and tenants. Real invitation delivery still requires a configured sender and authorised recipient.
+
+## Version 7 verification
+
+The deployed trade API passed an authenticated sale across two separate purchase batches. A dual-role trading partner supplied both lots. In paise, 153 + 177 − 5 discount + 7 delivery produced 332 revenue and 132 profit against 200 cost. The allocated charges reconciled exactly. Reversing the sale returned revenue to zero.
+
+All 38 hosted textile tables had row-level security enabled. Neither anon nor authenticated had direct SELECT access to these tables. The authorized recipient confirmed receipt of the live Resend invitation. The ntfy server accepted a generic notification. Android background delivery still needs device confirmation.
+
+The local npm test suite passed with 96 actions exercised, including role checks, retries, stock, finance, marketplace, simulated mail and scanner workflows, local restoration, Tamil reports and receipts. Deno type checking passed. Route coverage does not imply exhaustive input coverage.
+
+### Free PostgreSQL recovery drill
+
+Run scripts/local-restore.sh with PostgreSQL 17 binaries on PATH. It creates a temporary socket-only cluster, applies the four core migrations with local auth stubs, seeds a synthetic business and owner, then runs pg_dump and pg_restore in a second database. It compares logical dumps ignoring session guard tokens and redundant text aliases, verifies the restored membership and stops the cluster. Passed on PostgreSQL 17.12.
+
+The drill excludes hosted cron and network extensions. The archive only contains synthetic fixtures. This verifies local recovery without a paid service. It does not schedule backups or retain production data.
