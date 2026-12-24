@@ -21,3 +21,13 @@ The transport test exposed JSON double encoding on the first build. The deployed
 Local tests additionally checked simulated credentialed scans, device disable, manual corrections, reactivation, refund limits, monthly closing, complete rejection, reminders, moderation, report queries and a PGlite backup reload. Hosted backup restoration, physical sensor calibration, ML accuracy, external email delivery, mobile push delivery and full offline client behaviour were not tested.
 
 After verification, all three temporary identities and both QA businesses were removed and a count query confirmed zero remaining QA records in those two sets.
+
+## Version 5 · Phase 2 follow-up
+
+- Generated ten report types in Tamil for PDF and XLSX. Tested receipt output with a Tamil customer and verified numeric cell values. Downloaded and opened both report formats through the deployed function.
+- Sent simulated device packets to the live gateway. Invalid secret returned 401, a valid packet returned 200 and an unapproved model stayed held. A repeated event returned the same scan ID. Disabling the device caused 401. Removed the temporary user and tenant and verified zero remaining matches.
+- Restored local test data and matched columns and PostgreSQL types against 36 hosted tables and one view. This did not restore a managed backup.
+- Tested simulated invitation success, absent configuration, retries and provider failures. Hosted invitation preflight returned 503 without provider configuration. No mail was sent.
+- The latest security advisor check still flagged leaked password protection. Supabase requires Pro or higher for this option. No plan change was made.
+
+[Password protection](https://supabase.com/docs/guides/auth/password-security) · [Backup options](https://supabase.com/docs/guides/platform/backups)

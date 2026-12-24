@@ -34,7 +34,7 @@ The hosted trade function uses a tenant-scoped transaction. The base tables are 
 - edit_party requires id, expected_version, name and phone. reactivate takes user. draft uses kind receive or sell. pending_drafts lists work for approval. search accepts query, from, to and fibre.
 - Sales and purchases use integer paise. refund accepts bill, amount, reason and method. reverse_payment takes payment and reason. reverse_sale requires bill and reason, restores all stock and creates a credit. Use return_goods for partial returns. Refund separately if the ledger goes negative. A previously returned sale cannot also be reversed in full.
 - close_month accepts a past YYYY-MM and snapshots totals. Closed periods reject backdated expenses. closing_history lists snapshots. Cash change includes incoming and outgoing payments less expenses. Gross profit includes complete batch loss. Confirm local accounting rules before relying on this for formal statements.
-- report accepts kind, from and to. Kinds include stock, profit, sales, purchases, collection, scans, expenses, payments, dues and waste. Stock is current. receipt uses id. Set format to pdf or xlsx for a binary download. locale ta selects Tamil headings. The embedded Noto Sans Tamil subsets use the bundled font licence. A full translation of every report label remains pending.
+- report accepts kind, from and to. Kinds include stock, profit, sales, purchases, collection, scans, expenses, payments, dues and waste. Stock is current. receipt uses id. Set format to pdf or xlsx for a binary download. locale ta selects Tamil headings, standard fields and built-in material names. Business names and free-text entries remain as supplied. The bundled Noto Sans Tamil subsets use the included font licence.
 - alerts computes active reminders on request. Use acknowledge with target and topic. set_low_limit takes lot and limit. This does not deliver background push notifications.
 - register_model requires metrics with overlap 0 and f1 between 0 and 1. release_model needs id, reviewed true and parity true in stored metrics. Verify training evidence before release. pair requires a unique serial and random 32+ character secret. Store the secret on the device securely. Open a session with device and batch. Device POST ingest uses X-Device-Secret instead of a user token plus Idempotency-Key, business_id and data.event. The session operator must still have permission. disable_device invalidates credentials.
 - Moderators require a separate textile.moderators entry. cases and moderate use the reporting tenant ID and do not grant finance privileges. outgoing lists a buyer's enquiries using seller business ID.
@@ -43,3 +43,25 @@ The hosted trade function uses a tenant-scoped transaction. The base tables are 
 ## Test scope
 
 Run npm test for migrations, finance, permission denials, stock, market, simulated device and local backup restoration. Run npx deno run --allow-write=/tmp export-test.mjs to exercise Tamil PDF and Excel generation. See docs/verification.md for hosted checks. The requirements are a design target. These checks do not certify every combination of the 28 modules.
+
+## External checks before production use
+
+1. For owner-requested invitation delivery, set TMS_MAIL_KEY and TMS_MAIL_FROM through Supabase Edge Function secrets using a Resend API key and verified sender. Do not put them in Git, the Flutter app or chat. The API will return 503 before creating an email invitation if configuration is missing. Manual join codes work independently.
+2. Pair the physical scanner with a unique secret, open the batch session and send the event fields below. Use a new UUID idempotency key for each scan and reuse the same key and event_key on a retry. Use X-Device-Secret and application/json over HTTPS. Never put the secret in the payload or logs.
+3. A model without an approved version and matching calibration stays in review. Confirm firmware measurements, prediction parity and response latency using labelled fabrics.
+4. Compare the restored test schema against docs/hosted-columns.json. A managed platform restore needs an actual backup and an isolated destination. Never run a recovery drill over the live TMS project.
+
+~~~json
+{
+  "business_id":"<tenant UUID>",
+  "data":{"event":{
+    "session":"<active session UUID>",
+    "event_key":"scanner01-boot03-00001",
+    "captured":"2026-12-24T08:00:00Z",
+    "fibre":"cotton",
+    "confidence":0.88,
+    "model_version":"rf-01",
+    "calibration":"c1"
+  }}
+}
+~~~

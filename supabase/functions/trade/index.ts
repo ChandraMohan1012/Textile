@@ -1,3 +1,4 @@
+import { deliverInvite } from "./mail.mjs";
 import postgres from "npm:postgres@3.4.7";
 import { trade } from "./core.mjs";
 const db = postgres(Deno.env.get("SUPABASE_DB_URL")!, {
@@ -86,26 +87,16 @@ Deno.serve(async (req) => {
       });
     }
     if (op === "invite" && body.data.send_email === true) {
-      const response = await fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: "Bearer " + Deno.env.get("TMS_MAIL_KEY"),
-          "Idempotency-Key": "tms-" + body.business_id + "-" + key,
-        },
-        body: JSON.stringify({
-          from: Deno.env.get("TMS_MAIL_FROM"),
-          to: [body.data.email],
-          subject: "TMS business invitation",
-          text:
-            "Join business " +
-            body.business_id +
-            " in TMS with this one-time code within 24 hours: " +
-            result.token,
-        }),
+      const status = await deliverInvite({
+        from: Deno.env.get("TMS_MAIL_FROM"),
+        apiKey: Deno.env.get("TMS_MAIL_KEY"),
+        email: body.data.email,
+        business: body.business_id,
+        key,
+        token: result.token,
       });
-      if (!response.ok)
-        return send(502, { error: "delivery_failed_retry_same_key" });
+      if (status !== 200)
+        return send(status, { error: "delivery_failed_retry_same_key" });
     }
     return send(200, result);
   } catch (e) {

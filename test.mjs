@@ -335,6 +335,14 @@ for (const t of [
     (await db.query(sql)).rows,
   );
 }
-await restored.close();
 await db.close();
 console.log("local restore OK");
+const actual = await restored.query(
+  "select jsonb_object_agg(table_name,columns) snapshot from (select table_name,string_agg(column_name||':'||udt_name,',' order by ordinal_position) as columns from information_schema.columns where table_schema='textile' group by table_name) t",
+);
+assert.deepEqual(
+  actual.rows[0].snapshot,
+  JSON.parse(readFileSync("docs/hosted-columns.json", "utf8")),
+);
+console.log("restored schema matches hosted columns");
+await restored.close();
