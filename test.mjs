@@ -10,6 +10,9 @@ await db.exec(
 await db.exec(
   readFileSync("supabase/migrations/20261224054823_operations.sql", "utf8"),
 );
+await db.exec(
+  readFileSync("supabase/migrations/20261224062451_audit.sql", "utf8"),
+);
 console.log("migration OK");
 import { trade } from "./supabase/functions/trade/core.mjs";
 import assert from "node:assert/strict";
@@ -18,7 +21,9 @@ let id = () => crypto.randomUUID(),
   user = { id: id() },
   staff = { id: id(), email: "s@example.com", email_confirmed_at: "yes" };
 await db.query("insert into auth.users values ($1),($2)", [user.id, staff.id]);
+const exercised = new Set();
 let call = (op, data = {}, key = id(), u = user, tenant = b) =>
+  exercised.add(op) &&
   db.transaction((tx) =>
     trade(
       async (sql, args) => (await tx.query(sql, args)).rows,
@@ -318,6 +323,197 @@ assert.equal(
   "cotton",
 );
 console.log("moderation, enquiries, drafts and receipt OK");
+assert.equal((await call("business")).name, "Test");
+assert.ok((await call("dashboard")).summary);
+assert.equal((await call("dashboard", {}, id(), staff)).revenue, undefined);
+assert.ok((await call("analytics")).length);
+assert.ok((await call("trace", { batch })).movements.length);
+await call("remove_scan", { scan: scan.id, reason: "duplicate" });
+assert.equal((await call("scan_summary", { session })).length, 0);
+await call("reverse_purchase", { bill: posted.bill.id, reason: "cancel" });
+await assert.rejects(
+  call("reverse_purchase", { bill: posted.bill.id, reason: "repeat" }),
+  { status: 409 },
+);
+await assert.rejects(
+  call("reverse_purchase", { bill: r.bill.id, reason: "invalid" }),
+  { status: 409 },
+);
+let advance = await call("pay", {
+  party,
+  direction: "out",
+  amount: 500,
+  allocations: [],
+  method: "bank",
+});
+await call("allocate", { payment: advance.id, bill: r.bill.id, amount: 500 });
+await assert.rejects(
+  call("allocate", { payment: advance.id, bill: r.bill.id, amount: 1 }),
+  { status: 409 },
+);
+assert.equal(
+  +(await call("credits", { party })).find((x) => x.id === advance.id)
+    .available,
+  0,
+);
+let template = await call("template", {
+  category: "rent",
+  next_due: "2020-01-01",
+  frequency: "monthly",
+  amount: 900,
+});
+await call("confirm_expense", {
+  template: template.id,
+  due: "2020-01-01",
+  method: "cash",
+});
+await assert.rejects(
+  call("confirm_expense", {
+    template: template.id,
+    due: "2020-01-01",
+    method: "cash",
+  }),
+  { status: 409 },
+);
+let sample = {
+  garment_key: id(),
+  label: "cotton",
+  evidence: "care label",
+  split: "train",
+  readings: { nir850: 22, nir940: 33, nir1050: 14, moisture: 20 },
+  calibration: "qa",
+};
+await call("record_sample", sample);
+await assert.rejects(call("record_sample", { ...sample, split: "test" }), {
+  status: 409,
+});
+let originalQuote = (await call("quote_history"))[0];
+await call("quote", {
+  ...originalQuote,
+  price: 1000,
+  previous: originalQuote.id,
+});
+assert.equal(
+  (
+    await call("compare", { ...spec, city: "Erode", unit: "kg", quantity: 10 })
+  )[0].estimated,
+  10000,
+);
+await call("publish_profile", { visible: false });
+assert.equal((await call("discover")).length, 0);
+assert.equal((await call("sync", { cursor: 999999 })).reset_required, true);
+console.log("audit regression tests passed");
+await call("preferences", { locale: "ta", preferences: { daily_close: true } });
+assert.equal((await call("preferences_read")).locale, "ta");
+assert.ok((await call("alerts")).some((a) => a.topic === "daily_close"));
+assert.ok((await call("party_history", { party })).payments.length);
+assert.equal(
+  (await call("party_history", { party }, id(), staff)).payments,
+  undefined,
+);
+assert.ok((await call("duplicates", { phone: "555" })).length);
+assert.ok((await call("billing_search", { query: "Revised" })).length);
+await assert.rejects(call("billing_search", {}, id(), staff), { status: 403 });
+await call("set_rate", { material, unit: "kg", price: 2100, side: "sale" });
+assert.ok(
+  (await call("inventory", { fibre: "cotton" })).some(
+    (l) => l.estimated_value > 0,
+  ),
+);
+assert.ok(
+  (await call("inventory", {}, id(), staff)).every((l) => !("price" in l)),
+);
+assert.equal(
+  (
+    await call("estimate", {
+      lines: [{ material, quantity: 2, unit: "kg" }],
+      side: "sale",
+    })
+  ).total,
+  4200,
+);
+assert.equal((await call("cases", {}, id(), mod)).length, 0);
+await call(
+  "review_listing",
+  { decision: "reinstate", reason: "reviewed" },
+  id(),
+  mod,
+  other,
+);
+console.log("role projections OK");
+
+const extraReads = [
+  "members",
+  "audit_log",
+  "batches",
+  "catalogue",
+  "closing_history",
+  "device_status",
+  "enquiries",
+  "models",
+  "own_listings",
+  "parties",
+  "pending_drafts",
+  "rates",
+  "recurring",
+  "samples",
+];
+for (const op of extraReads) assert.ok(Array.isArray(await call(op)), op);
+assert.ok((await call("recover")).cursor);
+assert.equal(
+  (await call("update_business", { ...setup, name: "Updated" })).name,
+  "Updated",
+);
+await call("archive_material", { id: material, archived: true });
+await assert.rejects(call("receive", purchase), { status: 409 });
+await call("archive_material", { id: material, archived: false });
+await call("publish_profile", { visible: true, buys: true, sells: true });
+const draftListing = await call("list_stock", {
+  lot,
+  quantity: 1,
+  asking: 4500,
+  city: "Erode",
+});
+await call("pause", { listing_id: draftListing.id });
+assert.equal(
+  (await call("resume_listing", { id: draftListing.id })).state,
+  "active",
+);
+let price = await call("quote", {
+  material,
+  unit: "kg",
+  minimum: 1,
+  price: 5000,
+  city: "Erode",
+  terms: "pickup",
+  expires: "2099-01-01",
+});
+await call("withdraw", { quote_id: price.id });
+assert.equal(
+  (await call("compare", { ...spec, city: "Erode", unit: "kg", quantity: 1 }))
+    .length,
+  0,
+);
+let rejected = (await call("stock")).find(
+  (x) => x.bucket === "rejects" && +x.available > 0,
+);
+await call("dispose", { lot: rejected.id, quantity: 1, reason: "damaged" });
+await call("adjust", { lot, delta: -1, reason: "count correction" });
+const totalStock = (await call("stock")).find((x) => x.id === lot);
+assert.equal(+totalStock.available, 69);
+const source = readFileSync("supabase/functions/trade/core.mjs", "utf8");
+const operations = [...source.matchAll(/case "([^"]+)"/g)].map((x) => x[1]);
+assert.deepEqual(
+  operations.filter((o) => !exercised.has(o)),
+  [],
+);
+for (const op of operations)
+  await assert.rejects(call(op, {}, id(), { id: id() }));
+console.log(
+  operations.length,
+  "actions exercised, unrelated identity rejected",
+);
+
 const backup = await db.dumpDataDir();
 const restored = new PGlite({ loadDataDir: backup });
 for (const t of [

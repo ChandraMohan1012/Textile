@@ -31,3 +31,11 @@ After verification, all three temporary identities and both QA businesses were r
 - The latest security advisor check still flagged leaked password protection. Supabase requires Pro or higher for this option. No plan change was made.
 
 [Password protection](https://supabase.com/docs/guides/auth/password-security) · [Backup options](https://supabase.com/docs/guides/platform/backups)
+
+## Version 6
+
+Migration 20261224062451 and deployed trade v6. The test suite exercised all 94 switch actions plus membership discovery. Rejected unrelated identities were also checked. This measures route coverage, not every branch. All local scenarios, mail simulations, exports, schema comparison and Deno type checks passed.
+
+Repeated hosted authentication, concurrent stock sale, retry, role separation, payment reversal, sale reversal and Realtime event checks. Verified advance allocation, dependent purchase cancellation denial, subsequent allowed cancellation, billing search, inventory and analytics. Verified RLS and denied direct client table grants on 36 tables.
+
+scripts/restore-drill.sql ran on hosted PostgreSQL using a synthetic business. 81 rows across 14 populated tables round-tripped in 32 temporary tables. Excluded device credentials, invitations, command responses and privileged moderators. This is not a managed snapshot restore. Removed QA fixtures and verified zero matching identities and tenants. Real invitation delivery still requires a configured sender and authorised recipient.

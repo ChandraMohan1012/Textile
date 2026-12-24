@@ -2,7 +2,7 @@
 
 [Module plan](Plan.md) · [Backend design](Backend.md) · [Database dictionary](docs/Dictionary.md)
 
-Hosted Textile uses migrations `20261224053949` and `20261224054823` and the `trade` function. Do not replay the initial migration. Use a new migration for changes.
+Hosted Textile uses migrations `20261224053949`, `20261224054823` and `20261224062451` and the `trade` function. Do not replay the initial migration. Use a new migration for changes.
 
 ## Local development build
 
@@ -65,3 +65,7 @@ Run npm test for migrations, finance, permission denials, stock, market, simulat
   }}
 }
 ~~~
+
+## Version 6
+
+See [the module audit](docs/phase2-audit.md) and [verification notes](docs/verification.md). Use the tracked migration files unchanged. A purchase reversal requires clearing prior payments and dependencies. Historical rates are suggestions only. The customer-facing delivery check and managed backup recovery remain open.
