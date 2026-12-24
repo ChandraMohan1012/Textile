@@ -2,7 +2,7 @@
 
 [Module plan](Plan.md) · [Backend design](Backend.md) · [Database dictionary](docs/Dictionary.md)
 
-Hosted Textile uses migration `20261224053949` and the `trade` function. Do not replay the initial migration. Use a new migration for changes.
+Hosted Textile uses migrations `20261224053949` and `20261224054823` and the `trade` function. Do not replay the initial migration. Use a new migration for changes.
 
 ## Local development build
 
@@ -12,7 +12,7 @@ The migration, Supabase Edge Function and transactional tests are in this packag
 
 Use Node 24 and npm. Run `npm ci`, `npm test` and `npx deno check supabase/functions/trade/index.ts`. Tests create a fresh in-memory PGlite database with minimal auth.users, auth.uid and role stubs. They exercise the migration and shared function logic under SET LOCAL ROLE textile_api. No external database is needed. Run `python3 generate.py` only when regenerating SQL from schema.txt and market.sql.
 
-With Supabase CLI and Docker, run `supabase start` from this folder, then `supabase functions serve trade`. For a new authorised staging project inspect migrations before `supabase db push`, then deploy trade. Verify the connection supports transaction-local role switching. Gateway JWT verification is disabled in config because the handler validates the bearer token through Supabase Auth /auth/v1/user before opening any database transaction. Keep database credentials server-side.
+With Supabase CLI and Docker, run `supabase start` from this folder, then `supabase functions serve trade`. For a new authorised staging project inspect migrations before `supabase db push`, then deploy trade. Verify the connection supports transaction-local role switching. Gateway JWT verification is disabled in config because the handler validates the bearer token through Supabase Auth /auth/v1/user. Only ingest accepts a paired device credential instead. Keep database credentials server-side.
 
 ## Calling the service
 
@@ -26,10 +26,20 @@ Subsequent calls use {"business_id":"...","data":{...}}. The response contains r
 
 Subscribe to public.textile_changes via Supabase Postgres Changes with business_id filter. After revision change call sync with cursor and refresh affected resources. Only minimal event information is exposed. Market reads require refresh across businesses. Use current tenant membership for private access. Public projections explicitly select market fields.
 
-## Verification boundary
+## Operations release
 
-Local migration and scenario tests passed. The Edge Function passed Deno type checking. Hosted Auth, PostgREST, postgres.js transport, Realtime delivery, concurrent connections, backup restore and device firmware still require staging tests. Single-connection PGlite does not prove concurrency behaviour. The API enforces role actions. Database RLS isolates tenants under the server execution role. No direct client access to textile tables is intended.
+The hosted trade function uses a tenant-scoped transaction. The base tables are private. Clients subscribe to public.textile_changes filtered by business_id and public.tms_market_revision for cross-business refresh. The latter carries a counter only. Refetch listings, quotes and enquiries under the signed-in user's permissions. The sync cursor is scoped to one business. Use recover for a current list of parties, materials, lots and a cursor. Refresh paginated events until caught up. Keep local drafts when a 409 requires reconciliation.
 
-This is a development build. Missing or partial items include full report filters and file rendering, automated alerts and email delivery, account reactivation, sale and payment reversals, cash refund settlement, fully rejected batch accounting, monthly closing, cross-business event delivery, bulk sync recovery, advanced search, contact edits, model approval and training pipeline. Scanner ingest currently requires an authenticated operator and paired secret. A device-only gateway is pending the hardware contract. Model candidates require separate review. No automatic production approval. Moderator actions currently require membership in the reporting tenant in addition to moderator status. Review least privilege, retention of command responses, stale updates, money rounding and rate limits before production.
+- businesses lists memberships without a business_id. invite accepts email and role. The default returns a 24-hour token to the owner. Optional send_email requires TMS_MAIL_KEY and TMS_MAIL_FROM configured for Resend. Only request it for a recipient who should be invited. A 503 indicates missing configuration. Retry a delivery error with the same key. No live mail was sent in QA.
+- edit_party requires id, expected_version, name and phone. reactivate takes user. draft uses kind receive or sell. pending_drafts lists work for approval. search accepts query, from, to and fibre.
+- Sales and purchases use integer paise. refund accepts bill, amount, reason and method. reverse_payment takes payment and reason. reverse_sale requires bill and reason, restores all stock and creates a credit. Use return_goods for partial returns. Refund separately if the ledger goes negative. A previously returned sale cannot also be reversed in full.
+- close_month accepts a past YYYY-MM and snapshots totals. Closed periods reject backdated expenses. closing_history lists snapshots. Cash change includes incoming and outgoing payments less expenses. Gross profit includes complete batch loss. Confirm local accounting rules before relying on this for formal statements.
+- report accepts kind, from and to. Kinds include stock, profit, sales, purchases, collection, scans, expenses, payments, dues and waste. Stock is current. receipt uses id. Set format to pdf or xlsx for a binary download. locale ta selects Tamil headings. The embedded Noto Sans Tamil subsets use the bundled font licence. A full translation of every report label remains pending.
+- alerts computes active reminders on request. Use acknowledge with target and topic. set_low_limit takes lot and limit. This does not deliver background push notifications.
+- register_model requires metrics with overlap 0 and f1 between 0 and 1. release_model needs id, reviewed true and parity true in stored metrics. Verify training evidence before release. pair requires a unique serial and random 32+ character secret. Store the secret on the device securely. Open a session with device and batch. Device POST ingest uses X-Device-Secret instead of a user token plus Idempotency-Key, business_id and data.event. The session operator must still have permission. disable_device invalidates credentials.
+- Moderators require a separate textile.moderators entry. cases and moderate use the reporting tenant ID and do not grant finance privileges. outgoing lists a buyer's enquiries using seller business ID.
+- Write throttling applies to committed commands per actor and business. Add gateway limits for unauthenticated traffic before broader public rollout.
 
-The reference documents are planning targets. Use core.mjs and test.mjs as the current implementation contract. The generated schema adds moderators and revision metadata, uses user_id and model_version, and stores retry responses.
+## Test scope
+
+Run npm test for migrations, finance, permission denials, stock, market, simulated device and local backup restoration. Run npx deno run --allow-write=/tmp export-test.mjs to exercise Tamil PDF and Excel generation. See docs/verification.md for hosted checks. The requirements are a design target. These checks do not certify every combination of the 28 modules.

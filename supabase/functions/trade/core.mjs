@@ -31,8 +31,8 @@ export async function trade(
   { business_id: b, data: d = {} },
   key,
 ) {
-  const uid = user.id,
-    one = async (...args) => (await q(...args))[0],
+  let uid = user.id;
+  const one = async (...args) => (await q(...args))[0],
     now = new Date().toISOString();
   await q("set local role textile_api");
   await q("set local search_path=textile,pg_catalog");
@@ -41,12 +41,28 @@ export async function trade(
       id,
       uid,
     ]);
+  await q("set local timezone='Asia/Kolkata'");
+  const today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+  if (op === "businesses") {
+    await q("select set_config('app.uid',$1,true)", [uid]);
+    return q("select * from textile.my_businesses()");
+  }
   if (op === "create_business") b = key;
   check(
     typeof b === "string" &&
       b.match(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/),
   );
   await scope(b);
+  if (user.deviceOnly) {
+    check(op === "ingest" && d.secret?.length >= 32, 401);
+    let actor = await one(
+      "select operator from sessions s join devices v on v.id=s.device where s.id=$1 and v.enabled and v.credential_ref=$2",
+      [d.event?.session, await digest(d.secret)],
+    );
+    check(actor, 401);
+    uid = actor.operator;
+    await scope(b);
+  }
   const get = async (t, id) => {
     const row = await one("select * from " + t + " where id=$1", [id]);
     check(row, 404);
@@ -69,7 +85,7 @@ export async function trade(
     );
   }
   const read =
-    "dashboard parties catalogue stock ledger profit report receipt alerts search sync estimate discover compare listings enquiries members history"
+    "dashboard parties catalogue stock ledger profit report receipt alerts search sync estimate discover compare listings enquiries members history closing_history recover pending_drafts device_status outgoing cases batches rates"
       .split(" ")
       .includes(op);
   if (!read) {
@@ -112,6 +128,11 @@ export async function trade(
       preferences: {},
     });
   }
+  if (["moderate", "cases"].includes(op)) {
+    check(await one("select uid from moderators"), 403);
+    if (op === "cases") return q("select * from cases where resolved is null");
+    m = { role: "moderator" };
+  }
   check(m, 403);
   const role = m.role,
     owner = role === "owner",
@@ -126,10 +147,27 @@ export async function trade(
       key,
     ]);
     if (prev) {
+      if (typeof prev.response === "string")
+        prev.response = JSON.parse(prev.response);
       check(prev.payload_digest === hash, 409);
       guard(prev.response.role === role);
       return prev.response.data;
     }
+    check(
+      !(await one(
+        "select 1 from commands where actor=$1 and created_at>now()-interval '1 minute' offset 600 limit 1",
+        [uid],
+      )),
+      429,
+    );
+    if (op === "expense")
+      check(
+        !(await one(
+          "select 1 from closings where period=date_trunc('month',$1::date)::date",
+          [d.spent],
+        )),
+        409,
+      );
     command = await add("commands", {
       actor: uid,
       key,
@@ -171,10 +209,9 @@ export async function trade(
           bill.party === party &&
           direction === (bill.side === "sale" ? "in" : "out"),
       );
-      let used = await one(
-        "select coalesce(sum(amount),0)+coalesce((select sum(total) from bills where reversal=$1),0) n from allocations where bill=$1",
-        [a.bill],
-      );
+      let used = await one("select total-balance n from balances where id=$1", [
+        a.bill,
+      ]);
       check(+used.n + a.amount <= +bill.total, 409);
       await add("allocations", {
         payment: p.id,
@@ -190,8 +227,258 @@ export async function trade(
     });
     return p;
   }
+  async function totalsFor(from, to) {
+    const t = await one(
+      `select
+coalesce((select sum(case when side='sale' then total else -total end) from bills where side in ('sale','return') and issued between $1 and $2),0) revenue,
+coalesce((select sum(total) from bills where side='purchase' and issued between $1 and $2),0) purchases,
+coalesce((select sum(case when b.side='sale' then cost else -cost end) from lines join bills b on b.id=bill where b.side in ('sale','return') and issued between $1 and $2),0) cost,
+coalesce((select sum(amount) from expenses where batch is null and spent between $1 and $2),0) overhead,
+coalesce((select sum(case when direction='in' then amount else -amount end) from payments where paid::date between $1 and $2),0)-coalesce((select sum(amount) from expenses where spent between $1 and $2),0) cash_change,
+coalesce((select sum(total+coalesce((select sum(amount) from expenses where batch=b.id),0)) from batches b join bills on bills.batch=b.id where b.state='lost' and b.created_at::date between $1 and $2),0) lost`,
+      [from, to],
+    );
+    let gross = t.revenue - t.cost - t.lost;
+    return { ...t, gross, net: gross - t.overhead };
+  }
   async function run() {
     switch (op) {
+      case "reactivate":
+        guard(owner);
+        return one(
+          "update members set active=true where user_id=$1 and role!='owner' returning id",
+          [d.user],
+        );
+      case "edit_party":
+        guard(ops);
+        check(d.name?.trim() && d.phone?.trim());
+        return one(
+          "update parties set name=$1,phone=$2,company=$3,address=$4,archived=coalesce($5,archived),version=version+1 where id=$6 and version=$7 returning *",
+          [
+            d.name,
+            d.phone,
+            d.company ?? null,
+            d.address ?? null,
+            d.archived ?? null,
+            d.id,
+            d.expected_version,
+          ],
+        );
+      case "release_model": {
+        guard(owner);
+        let model = await get("models", d.id);
+        check(
+          d.reviewed === true &&
+            model.metrics?.f1 > 0 &&
+            model.metrics.f1 <= 1 &&
+            model.metrics.parity === true &&
+            model.metrics.overlap === 0,
+        );
+        await q("update models set status='retired' where status='approved'");
+        return one(
+          "update models set status='approved' where id=$1 returning *",
+          [d.id],
+        );
+      }
+      case "device_status":
+        guard(ops);
+        return q("select id,serial,enabled,heartbeat from devices");
+      case "disable_device":
+        guard(owner);
+        return one(
+          "update devices set enabled=false where id=$1 returning id",
+          [d.id],
+        );
+      case "refund":
+      case "reverse_payment": {
+        guard(finance);
+        check(d.reason?.trim());
+        let p;
+        if (op === "refund") {
+          let bill = await one("select * from balances where id=$1", [d.bill]);
+          check(
+            bill &&
+              bill.side === "sale" &&
+              money(d.amount) > 0 &&
+              d.amount <= -bill.balance,
+            409,
+          );
+          p = await add("payments", {
+            party: bill.party,
+            amount: d.amount,
+            direction: "out",
+            method: d.method,
+            paid: now,
+            refund_bill: bill.id,
+          });
+        } else {
+          let orig = await get("payments", d.payment);
+          check(
+            !orig.reversal &&
+              !(await one("select id from payments where reversal=$1", [
+                orig.id,
+              ])),
+            409,
+          );
+          check(
+            !(await one(
+              "select 1 from allocations a join payments p on p.refund_bill=a.bill where a.payment=$1 and not exists(select 1 from payments r where r.reversal=p.id)",
+              [orig.id],
+            )),
+            409,
+          );
+          p = await add("payments", {
+            party: orig.party,
+            amount: orig.amount,
+            direction: orig.direction === "out" ? "in" : "out",
+            method: orig.method,
+            paid: now,
+            reversal: orig.id,
+          });
+        }
+        await add("receipts", {
+          number: p.id,
+          payment: p.id,
+          snapshot: { payment: p, reason: d.reason },
+          issued: now,
+        });
+        return p;
+      }
+      case "reverse_sale": {
+        guard(owner);
+        check(d.reason?.trim());
+        let orig = await get("bills", d.bill);
+        check(
+          orig.side === "sale" &&
+            !(await one("select 1 from bills where reversal=$1", [orig.id])),
+          409,
+        );
+        let credit = await add("bills", {
+          reference: key,
+          party: orig.party,
+          side: "return",
+          issued: today,
+          discount: orig.discount,
+          delivery: orig.delivery,
+          total: orig.total,
+          reversal: orig.id,
+        });
+        for (let l of await q("select * from lines where bill=$1", [orig.id])) {
+          await q(
+            "update lots set available=available+$1,version=version+1 where id=$2",
+            [l.quantity, l.lot],
+          );
+          let mv = await move(l.lot, l.quantity, "reverse_sale");
+          await add("lines", {
+            bill: credit.id,
+            material: l.material,
+            lot: l.lot,
+            unit: l.unit,
+            quantity: l.quantity,
+            rate: l.rate,
+            amount: l.amount,
+            cost: l.cost,
+            returned_line: l.id,
+            movement_id: mv.id,
+          });
+        }
+        await add("receipts", {
+          number: key,
+          bill: credit.id,
+          snapshot: { credit, reason: d.reason },
+          issued: now,
+        });
+        return credit;
+      }
+      case "close_month": {
+        guard(finance);
+        check(/^\d{4}-\d{2}$/.test(d.month) && d.month < today.slice(0, 7));
+        let from = d.month + "-01",
+          end = new Date(from);
+        end.setUTCMonth(end.getUTCMonth() + 1, 0);
+        return add("closings", {
+          period: from,
+          summary: await totalsFor(from, end.toISOString().slice(0, 10)),
+        });
+      }
+      case "closing_history":
+        guard(finance);
+        return q("select * from closings order by period desc");
+      case "pending_drafts":
+        guard(ops);
+        return q("select * from drafts where state='pending'");
+      case "batches":
+        return q("select * from batches order by created_at desc");
+      case "rates":
+        guard(finance);
+        return q("select * from rates order by effective desc");
+      case "recover":
+        return {
+          cursor: (await one("select coalesce(max(sequence),0) n from outbox"))
+            .n,
+          stock: await q("select * from lots"),
+          parties: await q("select * from parties"),
+          materials: await q("select * from materials"),
+        };
+      case "search": {
+        let args = [
+          "%" + (d.query || "") + "%",
+          d.from || "1900-01-01",
+          d.to || "9999-12-31",
+          d.fibre || null,
+        ];
+        let parties = await q(
+          "select * from parties where name ilike $1 or phone ilike $1 limit 100",
+          [args[0]],
+        );
+        let batches = await q(
+          "select distinct b.* from batches b join parties p on b.supplier=p.id left join lots l on l.batch=b.id left join materials m on m.id=l.material where (b.reference ilike $1 or p.name ilike $1) and received_at::date between $2 and $3 and ($4::text is null or m.fibre=$4) limit 100",
+          args,
+        );
+        let sales = await q(
+          "select distinct b.id,b.reference,b.issued,p.name" +
+            (finance ? ",b.total,b.balance" : "") +
+            " from balances b join parties p on p.id=b.party join lines l on b.id=l.bill left join materials m on m.id=l.material where b.side='sale' and (p.name ilike $1 or b.reference ilike $1) and issued between $2 and $3 and ($4::text is null or m.fibre=$4) limit 100",
+          args,
+        );
+        return { parties, batches, sales };
+      }
+      case "alerts": {
+        const conditions = [
+          "select id target,'low_stock' topic,created_at due from lots where available<=low_limit and bucket='saleable'",
+          "select id,'unfinished',received_at from batches where state='received' and received_at<now()-interval '24 hours'",
+          "select id,'offline',heartbeat from devices where enabled and heartbeat<now()-interval '5 minutes'",
+        ];
+        if (finance)
+          conditions.push(
+            "select id,'due',due::timestamptz from balances where balance>0 and due<=current_date",
+          );
+        if (owner)
+          conditions.push(
+            "select id,'enquiry',created_at from enquiries where state='new'",
+          );
+        return q(
+          "with reminders as (" +
+            conditions.join(" union all ") +
+            ") select r.*,a.id from reminders r left join alerts a on a.target=r.target and a.topic=r.topic and a.recipient=$1 where a.id is null order by due",
+          [uid],
+        );
+      }
+      case "acknowledge":
+        return add("alerts", {
+          recipient: uid,
+          target: d.target,
+          topic: d.topic,
+          due: now,
+          state: "read",
+        });
+      case "set_low_limit":
+        guard(owner);
+        return one("update lots set low_limit=$1 where id=$2 returning *", [
+          d.limit,
+          d.lot,
+        ]);
+
       case "return_goods": {
         guard(owner);
         let line = await get("lines", d.line),
@@ -244,7 +531,7 @@ export async function trade(
           reference: key,
           party: original.party,
           side: "return",
-          issued: now.slice(0, 10),
+          issued: today,
           discount: 0,
           delivery: 0,
           total: amount,
@@ -334,8 +621,18 @@ export async function trade(
         guard(owner);
         return q("select * from members");
       case "invite": {
+        check(
+          typeof d.email === "string" &&
+            /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email),
+        );
         guard(owner);
         check(["staff", "accountant"].includes(d.role));
+        check(
+          !(await one(
+            "select 1 from invites where created_at>now()-interval '1 hour' offset 30 limit 1",
+          )),
+          429,
+        );
         let token = uuid();
         await add("invites", {
           email: d.email,
@@ -359,6 +656,12 @@ export async function trade(
           [d.locale, JSON.stringify(d.preferences || {}), m.id],
         );
       case "save_party":
+        check(
+          typeof d.name === "string" &&
+            d.name.trim() &&
+            typeof d.phone === "string" &&
+            d.phone.trim(),
+        );
         guard(ops);
         return add("parties", {
           name: d.name,
@@ -406,6 +709,11 @@ export async function trade(
         };
       }
       case "draft":
+        check(
+          ["sell", "receive"].includes(d.kind) &&
+            Array.isArray(d.lines) &&
+            d.lines.length,
+        );
         guard(ops);
         return add("drafts", {
           author: uid,
@@ -431,12 +739,19 @@ export async function trade(
             "update drafts set state='posted' where id=$1 and state='pending' returning *",
             [d.draft_id],
           );
-          check(draft, 409);
+          check(
+            draft &&
+              draft.kind === op &&
+              Array.isArray(d.prices) &&
+              d.prices.length === draft.lines.length,
+            409,
+          );
           party = draft.party;
           items = draft.lines.map((l, i) => ({ ...l, rate: d.prices[i] }));
         }
-        check(items?.length);
+        check(Array.isArray(items) && items.length > 0 && items.length <= 250);
         const contact = await get("parties", party);
+        check(!contact.archived);
         check(purchase ? contact.supplies : contact.buys);
         const unit = items[0].unit;
         if (purchase) {
@@ -509,7 +824,7 @@ coalesce((select sum(case when returned_line is null then cost else -cost end) f
           batch: batch?.id,
           reference: key,
           side: purchase ? "purchase" : "sale",
-          issued: now.slice(0, 10),
+          issued: today,
           due: d.due,
           total,
           discount,
@@ -520,6 +835,7 @@ coalesce((select sum(case when returned_line is null then cost else -cost end) f
           l.id = (await add("lines", { ...values, bill: bill.id })).id;
         }
         let paid = money((purchase ? d.advance : d.paid) ?? 0);
+        if (paid) check(typeof d.method === "string" && d.method.trim());
         if (paid)
           await payment(party, purchase ? "out" : "in", paid, d.method, [
             { bill: bill.id, amount: paid },
@@ -527,7 +843,21 @@ coalesce((select sum(case when returned_line is null then cost else -cost end) f
         let receipt = await add("receipts", {
           number: key,
           bill: bill.id,
-          snapshot: { bill, contact, lines, paid, balance: total - paid },
+          snapshot: {
+            business: (await get("businesses", b)).name,
+            bill,
+            contact,
+            lines: await Promise.all(
+              lines.map(async (l) => ({
+                ...l,
+                label: l.material
+                  ? (await get("materials", l.material)).fibre
+                  : "Mixed",
+              })),
+            ),
+            paid,
+            balance: total - paid,
+          },
           issued: now,
         });
         return {
@@ -539,6 +869,7 @@ coalesce((select sum(case when returned_line is null then cost else -cost end) f
         };
       }
       case "sort": {
+        check(Array.isArray(d.outputs));
         guard(ops);
         let bt = await get("batches", d.batch);
         check(bt.state === "received" && d.confirmed_separation === true, 409);
@@ -577,7 +908,10 @@ coalesce((select sum(case when returned_line is null then cost else -cost end) f
           if (o.bucket === "loss") await move(lot.id, -o.quantity, "loss");
           result.push(lot);
         }
-        await q("update batches set state='sorted' where id=$1", [bt.id]);
+        await q(
+          "update batches set state=case when exists(select 1 from lots where batch=$1 and bucket='saleable') then 'sorted' else 'lost' end where id=$1",
+          [bt.id],
+        );
         return result;
       }
 
@@ -607,17 +941,26 @@ coalesce((select sum(case when returned_line is null then cost else -cost end) f
           frequency: d.frequency,
         });
       case "pay":
+        check(
+          Array.isArray(d.allocations) &&
+            typeof d.method === "string" &&
+            d.method.trim(),
+        );
         check(["in", "out"].includes(d.direction));
         return payment(d.party, d.direction, d.amount, d.method, d.allocations);
       case "ledger":
         guard(finance);
-        return q(
-          "select b.*,b.total-coalesce((select sum(total) from bills where reversal=b.id),0)-coalesce((select sum(amount) from allocations where bill=b.id),0) balance from bills b where party=$1 and side!='return'",
-          [d.party],
-        );
+        return q("select * from balances where party=$1", [d.party]);
       case "receipt":
         guard(finance);
-        return get("receipts", d.id);
+        let rec = await get("receipts", d.id);
+        return {
+          ...rec,
+          reversed: !!(await one(
+            "select 1 from bills where reversal=$1 union all select 1 from payments where reversal=$2",
+            [rec.bill, rec.payment],
+          )),
+        };
       case "dashboard":
       case "report":
       case "profit": {
@@ -625,39 +968,46 @@ coalesce((select sum(case when returned_line is null then cost else -cost end) f
           "select fibre,unit,sum(available) quantity from lots l join materials m on m.id=l.material join batches b on b.id=l.batch where bucket='saleable' group by fibre,unit",
         );
         if (!finance) {
-          guard(op === "dashboard" || d.kind === "stock");
+          guard(op === "dashboard" || (op === "report" && d.kind === "stock"));
           return { stock };
         }
-        let totals = await one(
-          `select
-coalesce((select sum(case when side='sale' then total else -total end) from bills where side in ('sale','return') and issued between $1 and $2),0) revenue,
-coalesce((select sum(total) from bills where side='purchase' and issued between $1 and $2),0) purchases,
-coalesce((select sum(case when b.side='sale' then cost else -cost end) from lines join bills b on b.id=bill where b.side in ('sale','return') and issued between $1 and $2),0) cost,
-coalesce((select sum(amount) from expenses where batch is null and spent between $1 and $2),0) overhead`,
-          [d.from || "1900-01-01", d.to || "9999-12-31"],
-        );
-        let gross = totals.revenue - totals.cost;
-        return { stock, ...totals, gross, net: gross - totals.overhead };
+        let range = [d.from || "1900-01-01", d.to || "9999-12-31"];
+        check(range[0] <= range[1]);
+        const queries = {
+          sales:
+            "select reference,issued,total,balance from balances where side='sale' and issued between $1 and $2",
+          purchases:
+            "select reference,issued,total,balance from balances where side='purchase' and issued between $1 and $2",
+          dues: "select side,reference,due,balance from balances where balance<>0 and issued between $1 and $2",
+          expenses:
+            "select category,spent,amount from expenses where spent between $1 and $2",
+          payments:
+            "select direction,method,paid,amount from payments where paid::date between $1 and $2",
+          waste:
+            "select cause,disposition,sum(abs(delta)) quantity,b.unit from waste w join movements m on m.id=w.movement join lots l on l.id=m.lot join batches b on b.id=l.batch where w.created_at::date between $1 and $2 group by cause,disposition,b.unit",
+          collection:
+            "select m.fibre,b.unit,sum(mv.delta) quantity from movements mv join lots l on mv.lot=l.id join batches b on b.id=l.batch join materials m on m.id=l.material where mv.kind='sort' and l.bucket='saleable' and mv.created_at::date between $1 and $2 group by m.fibre,b.unit",
+          scans:
+            "select coalesce(c.replacement,s.fibre) fibre,count(*) pieces from scans s left join lateral (select replacement from corrections where scan=s.id order by created_at desc limit 1)c on true where (s.state='accepted' or c.replacement is not null) and s.captured::date between $1 and $2 group by 1",
+        };
+        if (op === "report" && d.kind && d.kind !== "profit") {
+          if (d.kind === "stock") return { stock };
+          check(Object.hasOwn(queries, d.kind));
+          return { rows: await q(queries[d.kind], range), range };
+        }
+        return { stock, ...(await totalsFor(...range)) };
       }
       case "stock":
         return q(
           "select l.*,b.unit from lots l join batches b on b.id=l.batch",
         );
       case "parties":
-      case "search":
         return q(
           "select * from parties where name ilike $1 or phone ilike $1 limit 100",
           ["%" + (d.query || "") + "%"],
         );
       case "catalogue":
         return q("select * from materials");
-      case "alerts":
-        return q("select * from alerts where recipient=$1", [uid]);
-      case "acknowledge":
-        return one(
-          "update alerts set state='read' where id=$1 and recipient=$2 returning id",
-          [d.id, uid],
-        );
       case "sync":
         return q(
           "select sequence,topic,target from outbox where sequence>$1 order by sequence limit 100",
@@ -700,6 +1050,7 @@ coalesce((select sum(amount) from expenses where batch is null and spent between
           let dev = await get("devices", s.device);
           guard(dev.enabled && dev.credential_ref === (await digest(d.secret)));
           device = dev.id;
+          await q("update devices set heartbeat=now() where id=$1", [device]);
         }
         check(["cotton", "polyester", "blend", "unknown"].includes(e.fibre));
         let old = await one(
@@ -748,6 +1099,9 @@ coalesce((select sum(amount) from expenses where batch is null and spent between
           [d.session],
         );
       case "register_model":
+        check(
+          d.metrics?.overlap === 0 && d.metrics?.f1 >= 0 && d.metrics?.f1 <= 1,
+        );
         guard(owner);
         return add("models", {
           model_version: d.version,
@@ -852,10 +1206,21 @@ coalesce((select sum(amount) from expenses where batch is null and spent between
               qty(d.quantity, bt.unit) <= +l.quantity &&
               (await one("select 1 from profiles where visible and sells")),
           );
-          return one(
+          return await one(
             "insert into enquiries(business_id,listing,buyer_business,quantity,desired,note,state) values($1,$2,$3,$4,$5,$6,'new') returning *",
             [d.seller, l.id, b, d.quantity, d.desired, d.note || ""],
           );
+        } finally {
+          await scope(b);
+        }
+      }
+      case "outgoing": {
+        guard(owner);
+        try {
+          await scope(d.seller);
+          return await q("select * from enquiries where buyer_business=$1", [
+            b,
+          ]);
         } finally {
           await scope(b);
         }
@@ -890,6 +1255,7 @@ coalesce((select sum(amount) from expenses where batch is null and spent between
       command.id,
     ]);
     await add("audit", {
+      reason: typeof d.reason === "string" ? d.reason : null,
       actor: uid,
       action: op,
       target: result.id || key,

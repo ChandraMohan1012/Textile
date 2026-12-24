@@ -12,10 +12,14 @@
   "type": "commonjs",
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.4",
+    "@types/node": "^26.6.12",
     "deno": "^2.9.10",
     "prettier": "^3.10.3"
   },
   "dependencies": {
+    "@fontsource/noto-sans-tamil": "^5.3.1",
+    "fflate": "^0.8.2",
+    "pdfkit": "^0.17.2",
     "postgres": "^3.4.7"
   }
 }

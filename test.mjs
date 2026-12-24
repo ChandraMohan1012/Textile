@@ -7,6 +7,9 @@ await db.exec(
 await db.exec(
   readFileSync("supabase/migrations/20261224053949_textile.sql", "utf8"),
 );
+await db.exec(
+  readFileSync("supabase/migrations/20261224054823_operations.sql", "utf8"),
+);
 console.log("migration OK");
 import { trade } from "./supabase/functions/trade/core.mjs";
 import assert from "node:assert/strict";
@@ -145,3 +148,193 @@ await assert.rejects(call("return_goods", { ...returns, quantity: 16 }), {
   status: 409,
 });
 console.log("returns OK");
+await call("reactivate", { user: staff.id });
+assert.ok((await call("businesses", {}, id(), staff)).length);
+await call("edit_party", {
+  id: party,
+  name: "Revised",
+  phone: "555",
+  expected_version: 1,
+});
+assert.equal(
+  (await call("search", { query: "Revised", fibre: "cotton" })).sales.length,
+  1,
+);
+for (const kind of [
+  "sales",
+  "purchases",
+  "scans",
+  "stock",
+  "dues",
+  "expenses",
+  "payments",
+  "waste",
+  "collection",
+])
+  assert.ok(await call("report", { kind }));
+const refund = await call("refund", {
+  bill: s.bill.id,
+  method: "cash",
+  reason: "return",
+  amount: 24000,
+});
+await call("reverse_payment", { payment: refund.id, reason: "incorrect" });
+await assert.rejects(
+  call("reverse_payment", { payment: refund.id, reason: "again" }),
+  { status: 409 },
+);
+const sale2 = await call("sell", { ...sale, paid: 0 });
+await call("reverse_sale", { bill: sale2.bill.id, reason: "cancel" });
+assert.equal((await call("profit")).gross, 27000);
+await call("close_month", { month: "2024-01" });
+await assert.rejects(
+  call("expense", {
+    spent: "2024-01-02",
+    amount: 10,
+    category: "oil",
+    method: "cash",
+  }),
+  { status: 409 },
+);
+await call("set_low_limit", { lot, limit: 100 });
+let alert = (await call("alerts")).find((a) => a.target === lot);
+await call("acknowledge", alert);
+assert.ok(!(await call("alerts")).some((a) => a.target === lot));
+let lost = await call("receive", { ...purchase, advance: 0 });
+await call("sort", {
+  batch: lost.batch.id,
+  outputs: [],
+  loss: 100,
+  confirmed_separation: true,
+});
+assert.equal(+(await call("profit")).lost, 250000);
+let model = await call("register_model", {
+  version: "rf1",
+  calibration: "c1",
+  metrics: { f1: 0.88, overlap: 0, parity: true },
+  artifact_path: "test",
+});
+await call("release_model", { id: model.id, reviewed: true });
+const secret = id(),
+  dev = await call("pair", { secret, serial: id() }),
+  run = await call("session", { action: "open", batch, device: dev.id });
+let packet = {
+  secret,
+  event: {
+    session: run.id,
+    event_key: id(),
+    fibre: "cotton",
+    confidence: 0.92,
+    model_version: "rf1",
+    calibration: "c1",
+  },
+};
+assert.equal(
+  (
+    await call("ingest", packet, id(), {
+      deviceOnly: true,
+      id: "00000000-0000-0000-0000-000000000000",
+    })
+  ).state,
+  "accepted",
+);
+await call("disable_device", { id: dev.id });
+await assert.rejects(
+  call("ingest", packet, id(), {
+    deviceOnly: true,
+    id: "00000000-0000-0000-0000-000000000000",
+  }),
+  { status: 401 },
+);
+console.log("advanced scenarios OK");
+let accountant = {
+  id: id(),
+  email: "qa@sample.invalid",
+  email_confirmed_at: true,
+};
+await db.query("insert into auth.users values ($1)", [accountant.id]);
+const invitation = await call("invite", {
+  email: accountant.email,
+  role: "accountant",
+});
+await call("join", invitation, id(), accountant);
+await assert.rejects(call("receive", purchase, id(), accountant), {
+  status: 403,
+});
+await assert.rejects(call("report", { kind: "sales" }, id(), staff), {
+  status: 403,
+});
+await call(
+  "publish_profile",
+  {
+    display_name: "B",
+    city: "Erode",
+    business_type: "buyer",
+    buys: true,
+    contact: "office",
+    visible: true,
+  },
+  id(),
+  user,
+  other,
+);
+let listing = (await call("listings"))[0].listing;
+let interest = await call(
+  "enquire",
+  { seller: b, listing, quantity: 1, desired: "2030-01-01" },
+  id(),
+  user,
+  other,
+);
+assert.equal(
+  (await call("outgoing", { seller: b }, id(), user, other))[0].id,
+  interest.id,
+);
+await call("decide", { enquiry: interest.id, state: "closed" });
+let flagged = await call("flag", {
+  target: other,
+  kind: "profile",
+  reason: "QA",
+});
+await assert.rejects(
+  call("moderate", { case_id: flagged.id, decision: "suspend" }),
+  { status: 403 },
+);
+let mod = { id: id() };
+await db.query("insert into auth.users values ($1)", [mod.id]);
+await db.query("insert into textile.moderators values ($1)", [mod.id]);
+await call("moderate", { case_id: flagged.id, decision: "suspend" }, id(), mod);
+await assert.rejects(call("ledger", { party }, id(), mod), { status: 403 });
+let staged = await call(
+  "draft",
+  { kind: "receive", party, lines: [{ unit: "piece", quantity: 2, material }] },
+  id(),
+  staff,
+);
+let posted = await call("receive", { draft_id: staged.id, prices: [250] });
+assert.equal(+posted.bill.total, 500);
+assert.equal(
+  (await call("receipt", { id: posted.receipt_id })).snapshot.lines[0].label,
+  "cotton",
+);
+console.log("moderation, enquiries, drafts and receipt OK");
+const backup = await db.dumpDataDir();
+const restored = new PGlite({ loadDataDir: backup });
+for (const t of [
+  "movements",
+  "bills",
+  "allocations",
+  "payments",
+  "lots",
+  "members",
+  "receipts",
+]) {
+  const sql = "select * from textile." + t + " order by id";
+  assert.deepEqual(
+    (await restored.query(sql)).rows,
+    (await db.query(sql)).rows,
+  );
+}
+await restored.close();
+await db.close();
+console.log("local restore OK");
