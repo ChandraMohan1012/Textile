@@ -68,4 +68,4 @@ Run npm test for migrations, finance, permission denials, stock, market, simulat
 
 ## Version 6
 
-See [the module audit](docs/phase2-audit.md) and [verification notes](docs/verification.md). Use the tracked migration files unchanged. A purchase reversal requires clearing prior payments and dependencies. Historical rates are suggestions only. See docs/verification.md for the current free-tier recovery scope and remaining device check.
+See [the module audit](docs/phase2-audit.md) and [verification notes](docs/verification.md). Use the tracked migration files unchanged. A purchase reversal requires clearing prior payments and dependencies. Historical rates are suggestions only. See docs/verification.md for the current free-tier recovery scope and confirmed ntfy test.

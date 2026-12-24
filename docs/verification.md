@@ -44,7 +44,7 @@ scripts/restore-drill.sql ran on hosted PostgreSQL using a synthetic business. 8
 
 The deployed trade API passed an authenticated sale across two separate purchase batches. A dual-role trading partner supplied both lots. In paise, 153 + 177 − 5 discount + 7 delivery produced 332 revenue and 132 profit against 200 cost. The allocated charges reconciled exactly. Reversing the sale returned revenue to zero.
 
-All 38 hosted textile tables had row-level security enabled. Neither anon nor authenticated had direct SELECT access to these tables. The authorized recipient confirmed receipt of the live Resend invitation. The ntfy server accepted a generic notification. Android background delivery still needs device confirmation.
+All 38 hosted textile tables had row-level security enabled. Neither anon nor authenticated had direct SELECT access to these tables. The authorized recipient confirmed receipt of the live Resend invitation. The ntfy server accepted a generic notification. A separate direct pg_net test to the subscribed topic returned HTTP 200. The user confirmed the Android notification in the notification bar. This validates ntfy delivery separately from the scheduled reminder test. The temporary business and user were removed and verified absent.
 
 The local npm test suite passed with 96 actions exercised, including role checks, retries, stock, finance, marketplace, simulated mail and scanner workflows, local restoration, Tamil reports and receipts. Deno type checking passed. Route coverage does not imply exhaustive input coverage.
 

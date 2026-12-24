@@ -23,7 +23,7 @@ Scope covers backend responsibilities. Rendering Flutter screens, measuring trai
 | M17 | Ten export families, date ranges and financial filters | Exports rendered per request |
 | M18 | Frozen receipts and reversal annotation | Native sharing is a mobile feature |
 | M19 | Contact, batch, billing, receipt and grade searches | Filters depend on role |
-| M20 | Ageing, offline device, dues, daily and enquiry reminders | Optional ntfy delivery via pg_net. Android receipt pending |
+| M20 | Ageing, offline device, dues, daily and enquiry reminders | Optional ntfy delivery via pg_net. Generic Android test receipt confirmed via ntfy |
 | M21 | Language preferences, local dates, Tamil and English exports | User-entered text preserved |
 | M22 | Transaction journal, retry keys, recovery cursor and restore drills | Free PostgreSQL 17 dump and local restore verified with synthetic data |
 | M23 | Consent, company type, location and material filters | Business owners only |
