@@ -1,0 +1,39 @@
+# Access
+businesses|Tenant root|name phone address city logo_path? timezone default_unit:u pilot:b
+members|Current access|user:a role active:b locale preferences:j
+invites|Single use access|email role token_digest expires:t accepted_at:t?
+parties|Private trading contacts|name phone company? address? buys:b supplies:b archived:b preferences:j
+materials|Versioned grade specification|fibre category colour grade archived:b
+rates|Private price history|material:@materials party:@parties? side unit:u price:p effective:t
+# Receiving
+drafts|Quantity only work queue|author:a party:@parties kind lines:j state
+batches|One purchase lot|reference supplier:@parties unit:u received:q received_at:t state
+devices|Paired scanner|serial credential_ref heartbeat:t? enabled:b
+sessions|Manual or sensor run|batch:@batches device:@devices? operator:a state started:t ended:t?
+models|Approved model release|version calibration metrics:j artifact_path status
+samples|Reviewed training evidence|garment_key label evidence readings:j split calibration
+scans|Immutable input|session:@sessions device:@devices? event_key fibre confidence:n? model:@models? captured:t source state
+corrections|Manual decision history|scan:@scans replacement? reason reviewer:a
+lots|Physical stock bucket|batch:@batches material:@materials? bucket available:q low_limit:q?
+movements|Signed quantity journal|lot:@lots delta:q kind operation:x actor:a reason? reversed:@movements?
+waste|Reject or loss evidence|movement:@movements cause disposition
+# Finance
+bills|Posted liability or claim|reference party:@parties batch:@batches? side issued:d due:d? discount:p delivery:p total:p reversal:@bills?
+lines|Historical transaction prices|bill:@bills material:@materials? lot:@lots? unit:u quantity:q rate:p cost:p amount:p returned_line:@lines?
+payments|Cash and bank entries|party:@parties direction amount:p method external_ref? paid:t reversal:@payments?
+allocations|Payment applied to bill|payment:@payments bill:@bills amount:p
+templates|Recurring suggestions|category amount:p next_due:d frequency
+expenses|Direct or period expense|batch:@batches? category amount:p method spent:d template:@templates?
+receipts|Frozen issue snapshot|number bill:@bills? payment:@payments? snapshot:j issued:t
+exports|Private generated files|requester:a format filters:j path? state expires:t
+# Operations
+alerts|User reminders|recipient:a topic target:x due:t state
+commands|Retry protection|actor:a key:x payload_digest result_ref:x
+audit|Append only change history|actor:a? action target:x reason? operation:x
+outbox|Committed change notifications|sequence:i topic target:x delivered:t?
+# Market
+profiles|Consented business details|display_name city business_type buys:b sells:b contact verification visible:b
+quotes|Buyer rate versions|material:@materials unit:u price:p minimum:q city terms expires:t state previous:@quotes?
+listings|Seller advertisements|lot:@lots quantity:q asking:p city photos:j state
+enquiries|Inbound interest held by seller|listing:@listings buyer_business:x quantity:q desired:d note? state
+cases|Moderation queue|reporter:a target:x kind reason reviewer:a? decision? resolved:t?

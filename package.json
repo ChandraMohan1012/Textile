@@ -1,0 +1,21 @@
+{
+  "name": "textile",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "node test.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "deno": "^2.9.10",
+    "prettier": "^3.10.3"
+  },
+  "dependencies": {
+    "postgres": "^3.4.7"
+  }
+}
