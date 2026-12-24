@@ -246,6 +246,25 @@ assert.equal(
   ).state,
   "accepted",
 );
+// Replay the InstaBox simulation against an isolated paired session.
+{
+  const actor = { deviceOnly: true, id: "00000000-0000-0000-0000-000000000000" };
+  const ingest = event => call("ingest", { secret, event }, id(), actor);
+  for (const fibre of ["cotton", "polyester", "blend", "unknown"]) {
+    const event = {
+      session: run.id, event_key: id(), fibre,
+      captured: "2026-12-24T12:50:29.927145+00:00",
+      confidence: fibre === "unknown" ? 0.48 : 0.9994720816612244,
+      model_version: "sim-v2", calibration: "sim-v2",
+    };
+    const scan = await ingest(event);
+    assert.equal(scan.state, "held");
+    assert.equal(scan.model, null);
+    assert.equal((await ingest(event)).id, scan.id);
+    await assert.rejects(ingest({ ...event, confidence: 0.61 }), { status: 409 });
+  }
+  console.log("sim-v2 review, retry and conflict checks passed");
+}
 await call("disable_device", { id: dev.id });
 await assert.rejects(
   call("ingest", packet, id(), {
