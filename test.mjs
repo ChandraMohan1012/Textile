@@ -13,6 +13,9 @@ await db.exec(
 await db.exec(
   readFileSync("supabase/migrations/20261224062451_audit.sql", "utf8"),
 );
+await db.exec(
+  readFileSync("supabase/migrations/20261224063604_settlement.sql", "utf8"),
+);
 console.log("migration OK");
 import { trade } from "./supabase/functions/trade/core.mjs";
 import assert from "node:assert/strict";
@@ -501,6 +504,108 @@ await call("dispose", { lot: rejected.id, quantity: 1, reason: "damaged" });
 await call("adjust", { lot, delta: -1, reason: "count correction" });
 const totalStock = (await call("stock")).find((x) => x.id === lot);
 assert.equal(+totalStock.available, 69);
+// M06/M13/M16. Allocate odd paise over two batches and reconcile returns.
+let buy = async (n) => {
+  let rec = await call("receive", {
+    party,
+    lines: [{ quantity: n, unit: "piece", rate: 10, material }],
+  });
+  let [item] = await call("sort", {
+    batch: rec.batch.id,
+    confirmed_separation: true,
+    outputs: [{ material, quantity: n }],
+  });
+  return item;
+};
+let a1 = await buy(6),
+  a2 = await buy(6);
+let mixed = {
+  party,
+  discount: 5,
+  delivery: 7,
+  lines: [
+    { lot: a1.id, quantity: 2, rate: 51, unit: "piece" },
+    { lot: a2.id, quantity: 3, rate: 37, unit: "piece" },
+  ],
+};
+const pairTotals = async () => {
+  let rows = (await call("analytics")).filter((r) =>
+    [a1.batch, a2.batch].includes(r.id),
+  );
+  return [
+    "line_revenue",
+    "allocated_discount",
+    "allocated_delivery",
+    "line_profit",
+  ].map((k) => rows.reduce((s, r) => s + Number(r[k]), 0));
+};
+let first = await call("sell", mixed);
+assert.deepEqual(await pairTotals(), [215, 5, 7, 165]);
+await call("reverse_sale", { bill: first.bill.id, reason: "test" });
+assert.deepEqual(await pairTotals(), [0, 0, 0, 0]);
+let second = await call("sell", mixed);
+for (const line of second.lines)
+  for (let i = 0; i < line.quantity; i++)
+    await call("return_goods", {
+      line: line.id,
+      condition: "usable",
+      quantity: 1,
+    });
+assert.deepEqual(await pairTotals(), [7, 5, 7, 7]);
+assert.equal(
+  +(await call("ledger", { party })).find((l) => l.id === second.bill.id)
+    .balance,
+  7,
+);
+for (const [op, params] of [
+  ["sell", { ...mixed, discount: 214 }],
+  ["receive", { party, lines: [null] }],
+  ["estimate", { lines: "bad" }],
+  ["profit", { from: "2026-02-30" }],
+  ["sell", { ...mixed, lines: [{ ...mixed.lines[0], quantity: 0.5 }] }],
+  ["dashboard", { day: "tomorrow" }],
+  [
+    "pay",
+    {
+      party,
+      amount: 4,
+      method: "cash",
+      direction: "out",
+      allocations: [{ bill: first.bill.id, amount: 9 }],
+    },
+  ],
+])
+  await assert.rejects(call(op, params), { status: 422 });
+const same = id();
+await call("preferences", { locale: "ta" }, same);
+await assert.rejects(call("preferences", { locale: "en" }, same), {
+  status: 409,
+});
+console.log(
+  "allocation, reversals, partial returns, invalid inputs and retry conflicts OK",
+);
+const subscription = "a".repeat(48);
+await assert.rejects(
+  call("register_push", { token: subscription, consent: false }),
+  { status: 422 },
+);
+const subscribed = await call("register_push", { consent: true });
+await call("set_low_limit", { lot: a1.id, limit: 10 });
+assert.ok(
+  (
+    await db.query(
+      "select topic from textile.push_candidates where target=$1",
+      [a1.id],
+    )
+  ).rows.some((x) => x.topic === "low_stock"),
+);
+await call("unregister_push", { id: subscribed.id });
+assert.equal(
+  (await db.query("select count(*)::int n from textile.push_candidates"))
+    .rows[0].n,
+  0,
+);
+
 const source = readFileSync("supabase/functions/trade/core.mjs", "utf8");
 const operations = [...source.matchAll(/case "([^"]+)"/g)].map((x) => x[1]);
 assert.deepEqual(

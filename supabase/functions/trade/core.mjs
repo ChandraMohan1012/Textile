@@ -48,6 +48,34 @@ export async function trade(
     return q("select * from textile.my_businesses()");
   }
   if (op === "create_business") b = key;
+  check(d && typeof d === "object" && !Array.isArray(d));
+  for (const name of [
+    "from",
+    "to",
+    "due",
+    "day",
+    "spent",
+    "desired",
+    "next_due",
+  ]) {
+    let value = d[name];
+    if (value == null || op === "acknowledge") continue;
+    check(
+      typeof value === "string" &&
+        /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+        Number.isFinite(Date.parse(value)) &&
+        new Date(value).toISOString().slice(0, 10) === value,
+    );
+  }
+  for (const field of ["lines", "outputs", "allocations"])
+    if (d[field] !== undefined)
+      check(
+        Array.isArray(d[field]) &&
+          d[field].length <= 250 &&
+          d[field].every(
+            (x) => x && typeof x === "object" && !Array.isArray(x),
+          ),
+      );
   if (d.offset != null) check(Number.isSafeInteger(d.offset) && d.offset >= 0);
   if (d.from && d.to) check(d.from <= d.to);
   check(
@@ -245,6 +273,24 @@ coalesce((select sum(total+coalesce((select sum(amount) from expenses where batc
   }
   async function run() {
     switch (op) {
+      case "register_push": {
+        check(d.consent === true);
+        check(
+          !(await one(
+            "select id from push_devices where enabled offset 4 limit 1",
+          )),
+          409,
+        );
+        return one(
+          "insert into push_devices(business_id,user_id,token) values($1,$2,$3) returning id,token,enabled",
+          [b, uid, "tms_" + uuid().replaceAll("-", "")],
+        );
+      }
+      case "unregister_push":
+        return one(
+          "update push_devices set enabled=false where id=$1 returning id,enabled",
+          [d.id],
+        );
       case "preferences_read":
         return { locale: m.locale, preferences: m.preferences };
       case "duplicates":
@@ -824,13 +870,11 @@ where l.available>0 and ($1::text is null or m.fibre=$1) and ($2::text is null o
         let quantity = qty(d.quantity, line.unit),
           remaining = line.quantity - prior.quantity;
         check(quantity <= remaining + 0.000001, 409);
-        let subtotal =
-          original.total - original.delivery + Number(original.discount);
-        let share = subtotal
-          ? Math.round(
-              (line.amount * (subtotal - original.discount)) / subtotal,
-            )
-          : 0;
+        const breakdown = await one(
+          "select amount-discount_share refundable from settlement where id=$1",
+          [line.id],
+        );
+        const share = Number(breakdown.refundable);
         let amount = Math.round(
           ((share - prior.amount) * quantity) / remaining,
         );
@@ -1174,7 +1218,10 @@ coalesce((select sum(case when returned_line is null then cost else -cost end) f
         }
         let discount = money(d.discount ?? 0),
           delivery = money(d.delivery ?? 0),
-          total = money(sum(lines.map((l) => l.amount)) - discount + delivery);
+          subtotal = money(sum(lines.map((l) => l.amount))),
+          total = money(subtotal - discount + delivery);
+        check(discount <= subtotal);
+
         let bill = await add("bills", {
           party,
           batch: batch?.id,
@@ -1350,11 +1397,19 @@ coalesce((select sum(case when returned_line is null then cost else -cost end) f
       }
       case "analytics": {
         guard(finance);
-        return q(`with sales as (select l.batch,sum(case when b.side='sale' then i.cost else -i.cost end) cost,sum(case when b.side='sale' then i.amount else -i.amount end) revenue from lines i join bills b on b.id=i.bill join lots l on l.id=i.lot group by l.batch)
+        return q(`with sales as (
+ select l.batch,
+ sum(case when b.side='sale' then i.cost else -i.cost end) cost,
+ sum(case when b.side='sale' then charge.net when b.delivery>0 or b.discount>0 then -prior.net else -i.amount end) revenue,
+ sum(coalesce(charge.discount_share,0)-case when b.side='return' and (b.discount>0 or b.delivery>0) then prior.discount_share else 0 end) allocated_discount,
+ sum(coalesce(charge.delivery_share,0)-case when b.side='return' and (b.discount>0 or b.delivery>0) then prior.delivery_share else 0 end) allocated_delivery
+ from lines i join bills b on b.id=i.bill join lots l on l.id=i.lot
+ left join settlement charge on charge.id=i.id left join settlement prior on prior.id=i.returned_line
+ group by l.batch)
  select b.id,b.reference,b.supplier,b.unit,b.received,current_date-b.received_at::date age_days,
  (select sum(m.delta) from lots l join movements m on m.lot=l.id where l.batch=b.id and l.bucket='saleable' and m.kind='sort') saleable,
  (select sum(available) from lots where batch=b.id and bucket='saleable') remaining,
- coalesce(s.revenue,0) line_revenue,coalesce(s.cost,0) recognised_cost,
+ coalesce(s.allocated_discount,0) allocated_discount,coalesce(s.allocated_delivery,0) allocated_delivery,b.state,coalesce(s.revenue,0) line_revenue,coalesce(s.cost,0) recognised_cost,
  bill.total+coalesce((select sum(amount) from expenses where batch=b.id),0) direct_cost
  from batches b join bills bill on bill.batch=b.id left join sales s on s.batch=b.id where b.state!='cancelled'`).then(
           (rows) =>
@@ -1367,7 +1422,10 @@ coalesce((select sum(case when returned_line is null then cost else -cost end) f
                 r.saleable == null
                   ? null
                   : (100 * (r.received - r.saleable)) / r.received,
-              line_profit: r.line_revenue - r.recognised_cost,
+              line_profit:
+                r.state === "lost"
+                  ? -Number(r.direct_cost)
+                  : r.line_revenue - r.recognised_cost,
             })),
         );
       }

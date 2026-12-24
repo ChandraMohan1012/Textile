@@ -31,9 +31,13 @@
   "enquiries": "id:uuid,created_at:timestamptz,version:int8,business_id:uuid,listing:uuid,buyer_business:uuid,quantity:numeric,desired:date,note:text,state:text",
   "materials": "id:uuid,created_at:timestamptz,version:int8,business_id:uuid,fibre:text,category:text,colour:text,grade:text,archived:bool",
   "movements": "id:uuid,created_at:timestamptz,version:int8,business_id:uuid,lot:uuid,delta:numeric,kind:text,operation:uuid,actor:uuid,reason:text,reversed:uuid",
+  "push_jobs": "id:uuid,device:uuid,topic:text,target:uuid,cycle:date,attempts:int4,request_id:int8,next_try:timestamptz,state:text",
   "templates": "id:uuid,created_at:timestamptz,version:int8,business_id:uuid,category:text,amount:int8,next_due:date,frequency:text",
   "businesses": "id:uuid,created_at:timestamptz,version:int8,name:text,phone:text,address:text,city:text,logo_path:text,timezone:text,default_unit:text,pilot:bool",
   "moderators": "uid:uuid",
+  "settlement": "id:uuid,business_id:uuid,bill:uuid,amount:int8,discount_share:int8,delivery_share:int8,net:int8",
   "allocations": "id:uuid,created_at:timestamptz,version:int8,business_id:uuid,payment:uuid,bill:uuid,amount:int8",
-  "corrections": "id:uuid,created_at:timestamptz,version:int8,business_id:uuid,scan:uuid,replacement:text,reason:text,reviewer:uuid"
+  "corrections": "id:uuid,created_at:timestamptz,version:int8,business_id:uuid,scan:uuid,replacement:text,reason:text,reviewer:uuid",
+  "push_devices": "id:uuid,business_id:uuid,user_id:uuid,token:text,enabled:bool,updated_at:timestamptz",
+  "push_candidates": "device:uuid,locale:text,topic:text,target:uuid,token:text,cycle:date"
 }
